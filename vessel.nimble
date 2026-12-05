@@ -6,4 +6,4 @@ srcDir        = "src"
 
 # The kernel is a leaf: it depends on std/result only. HTTP, SQL and glue
 # belong to packages above it.
-requires "nim >= 0.6.4"
+requires "nim >= 0.6.5"

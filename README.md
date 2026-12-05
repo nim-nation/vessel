@@ -1,7 +1,7 @@
 # vessel
 
-Inyección de dependencias para **Nimony 0.6.4**. Es la versión standalone de
-lo que antes vivía en stratus/dep: no conoce HTTP, SQL, sockets ni el
+Inyección de dependencias para **Nimony 0.6.5**. Es el kernel de DI del
+stack, independiente de stratus: no conoce HTTP, SQL, sockets ni el
 framework. Un CLI, un worker y un servidor usan el mismo grafo.
 
 ## Uso
