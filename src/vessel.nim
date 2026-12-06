@@ -7,10 +7,14 @@
 ## create one. That is the whole type-safety argument for the erased storage:
 ## the factory at key.idx was built from provide[T], so casting the cell
 ## back to CellBox[T] is sound by construction. No RTTI, no "of" check.
+##
+## A LocalKey[T] follows the same rule for request-scoped context. It is not
+## registered in a graph; bindLocal()/local() move the value through the
+## resolver chain.
 
 import std/[result, strutils, assertions]
 
-{.feature: "assumeSync".}   # graph ids are assigned while wiring, before threads start
+{.feature: "assumeSync".}   # graph and local ids are minted before threads start
 
 type
   Lifetime* = enum
@@ -20,6 +24,7 @@ type
 
   DepErrorKind* = enum
     Missing, Cycle, Failed, Expired
+    Unbound     ## a LocalKey with no value bound in this resolver chain
 
   DepError* = object
     ## Why a resolution failed. Expected errors are values, never exceptions.
@@ -33,6 +38,8 @@ type
       detail*: string
     of Expired:
       discard
+    of Unbound:
+      binding*: string
 
   Make*[T] = proc (r: Resolver): Result[T, DepError] {.closure.}
     ## A factory. It receives the resolver so it can ask for its own
@@ -46,9 +53,22 @@ type
     life: Lifetime
     name: string
 
+  LocalKey*[T] = object
+    ## A typed, unforgeable handle for request-scoped context: the current
+    ## user, a tenant, the view adapter. It is not registered in a graph;
+    ## localKey() is the only constructor and bindLocal()/local() carry the
+    ## value through the resolver chain.
+    id: int
+    name: string
+
   Cell = ref object of RootObj
     built: bool
   CellBox[T] = ref object of Cell
+    v: T
+
+  LocalCell = ref object of RootObj
+    built: bool
+  LocalBox[T] = ref object of LocalCell
     v: T
 
   Factory = ref object
@@ -58,6 +78,7 @@ type
 
   Scope = ref object
     entries: seq[Cell]
+    locals: seq[LocalCell]
     parent: Scope
 
   GraphObj = object
@@ -90,6 +111,9 @@ proc cycle*(path: seq[string]): DepError =
 proc failed*(detail: string): DepError =
   DepError(kind: Failed, detail: detail)
 
+proc unbound*(key: string): DepError =
+  DepError(kind: Unbound, binding: key)
+
 proc `$`*(e: DepError): string =
   case e.kind
   of Missing:
@@ -100,21 +124,36 @@ proc `$`*(e: DepError): string =
     result = "dependency failed: " & e.detail
   of Expired:
     result = "dependency expired"
+  of Unbound:
+    result = "local binding '" & e.binding & "' is not bound in this scope"
 
 # ---------------------------------------------------------------- graph --
 
 var nextGraphId = 1
+var nextLocalId = 0
 
 proc newGraph*(): Graph =
   result = Graph(gid: nextGraphId, sealed: false, factories: @[],
-                 overrides: @[], root: Scope(entries: @[]))
+                 overrides: @[], root: Scope(entries: @[], locals: @[]))
   inc nextGraphId
+
+proc localKey*[T](name: string): LocalKey[T] =
+  ## Mint a request-scoped binding handle. The id is private, so the cast in
+  ## local() is sound exactly like Key's: only this proc can create one.
+  ## Mint keys at module init (or wiring), before threads start; the counter
+  ## is not synchronized.
+  result = LocalKey[T](id: nextLocalId, name: name)
+  inc nextLocalId
 
 proc ensure(s: Scope; n: int) =
   # Nimony refs are non-nil by default, so a seq cannot be grown with nil
   # holes. An empty Cell is the "not built yet" marker instead.
   while s.entries.len < n:
     s.entries.add Cell()
+
+proc ensureLocal(s: Scope; n: int) =
+  while s.locals.len < n:
+    s.locals.add LocalCell()
 
 proc provide*[T](g: Graph; life: Lifetime; name: string; make: Make[T]): Key[T] =
   ## Register a factory. The returned key is the only handle to it.
@@ -147,7 +186,7 @@ proc child*(r: Resolver): Resolver =
   ## A child scope. Scoped entries live here; Singleton entries still
   ## come from the root.
   Resolver(graph: r.graph,
-           scope: Scope(entries: @[], parent: r.scope),
+           scope: Scope(entries: @[], locals: @[], parent: r.scope),
            building: @[], sealing: false)
 
 # -------------------------------------------------------------- resolve --
@@ -209,6 +248,27 @@ proc need*[T, E](r: Result[T, E]): T {.raises.} =
   case r
   of Ok(v): result = v
   of Err(e): raise BugError
+
+# ------------------------------------------------------- local context --
+
+proc bindLocal*[T](r: Resolver; k: LocalKey[T]; v: T) =
+  ## Bind a value into this resolver's scope. Children see it; a binding in
+  ## a child shadows it for that child only. This is request context (the
+  ## view adapter, the current user), not a graph service: no seal, no
+  ## factory, no lifetime.
+  r.scope.ensureLocal(k.id + 1)
+  r.scope.locals[k.id] = LocalCell(LocalBox[T](v: v, built: true))
+
+proc local*[T](r: Resolver; k: LocalKey[T]): Result[T, DepError] =
+  ## Read a request-scoped binding, walking the scope chain. A missing
+  ## binding is an expected outcome (the middleware was not mounted), so it
+  ## is an Err, not a crash.
+  var s = r.scope
+  while s != nil:
+    if k.id >= 0 and k.id < s.locals.len and s.locals[k.id].built:
+      return ok[T, DepError](cast[LocalBox[T]](s.locals[k.id]).v)
+    s = s.parent
+  result = err[T, DepError](unbound(k.name))
 
 proc override*[T](g: Graph; k: Key[T]; v: T) =
   ## Test seam: pin a key's value without touching the handler. The value

@@ -19,6 +19,26 @@ framework. Un CLI, un worker y un servidor usan el mismo grafo.
     let users = r.need(kUsers)    # fallar aca es bug de wiring, no un 404
     discard seal(g)               # valida singletons, ciclos y claves faltantes
 
+## Contexto por request
+
+`LocalKey[T]` es para contexto que nace con la request (el adapter de vistas,
+el usuario autenticado, el tenant), no para servicios del grafo:
+
+    let kUser = localKey[User]("user")
+
+    let r = resolver(g).child()   # la request
+    r.bindLocal(kUser, User(name: "ada"))
+    case r.local(kUser)
+    of Ok(u): echo u.name
+    of Err(e): echo $e            # local binding 'user' is not bound...
+
+- No se registra en el grafo ni pasa por `seal()`. La clave se mintea al
+  cargar el módulo (o al cablear), no por request.
+- `bindLocal` escribe en el scope actual; `local` camina la cadena de
+  parents. Un hijo puede pisar el valor para su subárbol; el padre no lo ve.
+- `local` devuelve `Result`: sin binding es `Unbound`, un resultado
+  esperado (falta el middleware que lo pone), no un crash.
+
 ## Qué garantiza
 
 - **Key[T] es infalsificable.** El índice es privado; solo provide/value lo
@@ -30,6 +50,8 @@ framework. Un CLI, un worker y un servidor usan el mismo grafo.
 - **Registro cerrado:** después de seal() no se pueden agregar providers.
 - **override para tests:** fija un valor para cualquier lifetime, incluidos
   Scoped y Transient, sin tocar handlers ni factories.
+- **Contexto por request con LocalKey:** el binding es explícito, tipado y
+  por scope; no hay globals ni un mapa sin tipos.
 - **Sin reflexión, sin RTTI, sin auto-wiring.** Todo se cablea explícitamente.
 
 ## Límites
@@ -39,6 +61,8 @@ framework. Un CLI, un worker y un servidor usan el mismo grafo.
 - No hay lifecycle (close/dispose), health checks ni describe todavía.
 - No hay LaneLocal: un lane es un scope de larga vida, no un lifetime del
   kernel.
+- `LocalKey` no es un servicio: no tiene factory, lifetime ni lifecycle. Es
+  contexto que alguien bindea antes de usarlo.
 
 ## Dependencias
 
