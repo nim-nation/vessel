@@ -1,5 +1,5 @@
 version       = "0.1.0"
-author        = "vessel"
+author        = "nim-nation"
 description   = "Typed dependency injection for Nimony: opaque keys, scopes and seal-time validation"
 license       = "MIT"
 srcDir        = "src"

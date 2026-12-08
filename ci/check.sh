@@ -43,5 +43,5 @@ if ! grep -q "cannot register a provider after seal" "$tmp/after_seal.out"; then
   exit 1
 fi
 
-./run-tests.sh
+# Tests live in run-tests.sh, a separate CI job (test stage).
 echo "vessel-check: ok"
