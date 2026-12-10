@@ -3,7 +3,11 @@ author        = "nim-nation"
 description   = "Typed dependency injection for Nimony: opaque keys, scopes and seal-time validation"
 license       = "MIT"
 srcDir        = "src"
+compiler      = "nimony"
 
 # The kernel is a leaf: it depends on std/result only. HTTP, SQL and glue
 # belong to packages above it.
 requires "nim >= 0.6.5"
+
+task check, "static checks", "sh ci/check.sh"
+task test, "test suite", "sh run-tests.sh"
